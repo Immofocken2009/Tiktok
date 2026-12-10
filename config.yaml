@@ -11,7 +11,9 @@ voice: voices/de_DE-thorsten-high.onnx
 speaker:             # nur bei thorsten_emotional: 0 amüsiert, 4 neutral, 6 überrascht
 speed: 1.25          # Sprechtempo, 1.0 = normal
 beat: true           # selbst erzeugter Beat unter der Stimme
-min_seconds: 15
+length: test         # kurz, lang (über 1 Minute) oder test = beides vergleichen
+style: hektisch      # hektisch, ruhig oder test
+min_seconds: 15      # gilt für kurze Videos
 max_seconds: 60
 script_attempts: 2          # neuer Versuch, wenn die Prüfung durchfällt
 

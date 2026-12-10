@@ -12,10 +12,17 @@ def score(metrics: dict) -> float:
     return math.log1p(views) + 2 * watched + math.log1p(engaged)
 
 
-def choose(con, formats: list[str], explore_share: float, rng=random) -> str:
+def pick_variant(con, key: str, setting: str, options: tuple, explore_share: float, rng=random) -> str:
+    """Länge und Schnittstil: fest eingestellt, oder bei "test" wie die Formate ausprobieren."""
+    if setting != "test":
+        return setting
+    return choose(con, list(options), explore_share, rng, f"json_extract(script, '$.variant.{key}')")
+
+
+def choose(con, formats: list[str], explore_share: float, rng=random, column: str = "format") -> str:
     # Nur die letzten 60 Tage, damit sich der Geschmack ändern darf
     rows = con.execute(
-        "SELECT format, metrics FROM videos WHERE status = 'posted' AND metrics IS NOT NULL "
+        f"SELECT {column} AS format, metrics FROM videos WHERE status = 'posted' AND metrics IS NOT NULL "
         "AND posted <= datetime('now', '-2 days') AND posted >= datetime('now', '-60 days')"
     ).fetchall()
     scores: dict[str, list[float]] = {f: [] for f in formats}
@@ -24,7 +31,7 @@ def choose(con, formats: list[str], explore_share: float, rng=random) -> str:
             scores[row["format"]].append(score(json.loads(row["metrics"])))
 
     used = {f: 0 for f in formats}
-    for row in con.execute("SELECT format FROM videos WHERE status IN ('posted','review','uploading')"):
+    for row in con.execute(f"SELECT {column} AS format FROM videos WHERE status IN ('posted','review','uploading')"):
         if row["format"] in used:
             used[row["format"]] += 1
     rarest = min(used.values())

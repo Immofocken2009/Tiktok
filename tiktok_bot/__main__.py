@@ -32,7 +32,9 @@ def main() -> None:
              "Hättest du das gedacht?"]
         visuals = [{"scene": s} for s in backgrounds.SCENES]
         clips, _ = backgrounds.pick_shots(len(demo), visuals, cfg, 1, ["blender"])
-        render.render(demo, cfg["voice"], out, backgrounds=clips, speed=cfg.get("speed", 1.25), speaker=cfg.get("speaker"), beat=cfg.get("beat", True))
+        render.render(demo, cfg["voice"], out, backgrounds=clips, speed=cfg.get("speed", 1.25), speaker=cfg.get("speaker"), beat=cfg.get("beat", True),
+                      headline="Dein Handy gegen Apollo", cards=[None, {"big": "1 MHz", "label": "Apollo-Bordcomputer"},
+                                                                 {"big": "1000 mal", "label": "schneller getaktet"}, None])
         print(out)
         return
 
@@ -45,7 +47,7 @@ def main() -> None:
         for r in con.execute("SELECT * FROM videos ORDER BY id DESC LIMIT 20"):
             views = json.loads(r["metrics"]).get("views", "-") if r["metrics"] else "-"
             print(f"{r['id']:>4}  {r['created'][:10]}  {r['status']:<9} {r['format']:<7} "
-                  f"Views: {views:<8} {r['title']}")
+                  f"Views: {views:<8} {'/'.join(json.loads(r['script']).get('variant', {}).values()):<14} {r['title']}")
         return
 
     lock = (cfg["data_dir"] / "lock").open("w")

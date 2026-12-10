@@ -193,3 +193,16 @@ def test_pixabay_caches_and_hides_key(tmp_path, monkeypatch, caplog):
 def test_nasa_only_for_space_topics(tmp_path, monkeypatch):
     monkeypatch.setattr(backgrounds.requests, "get", lambda *a, **k: pytest.fail("kein Aufruf erwartet"))
     assert backgrounds.nasa("smartphone chip", {"data_dir": tmp_path}, random.Random(1)) is None
+
+
+def test_variant_alternates_until_rated(con):
+    assert formats.pick_variant(con, "length", "lang", ("kurz", "lang"), 0.3) == "lang"
+    db.add(con, "review", "a", {**SCRIPT, "variant": {"length": "kurz"}}, None)
+    assert formats.pick_variant(con, "length", "test", ("kurz", "lang"), 0.3) == "lang"
+
+
+def test_numbers_count_up():
+    assert render.count_up("1.000 mal", 0.5) == "500 mal"
+    assert render.count_up("2,5 GHz", 0.5) == "2,5 GHz"
+    assert render.count_up("1969", 0.5) == "1969"
+    assert render.count_up("1000 mal", 1.0) == "1000 mal"

@@ -11,9 +11,10 @@ from pathlib import Path
 SCRIPT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["title", "caption", "hashtags", "segments", "visuals", "sources"],
+    "required": ["title", "headline", "caption", "hashtags", "segments", "visuals", "sources"],
     "properties": {
         "title": {"type": "string", "description": "Kurzer interner Titel"},
+        "headline": {"type": "string", "description": "Einblendung ab Sekunde 0: 3-7 Wörter, nennt das Thema samt Suchbegriff und lässt eine Frage offen"},
         "caption": {"type": "string", "description": "TikTok-Beschreibung ohne Hashtags"},
         "hashtags": {"type": "array", "items": {"type": "string"}},
         "segments": {
@@ -32,6 +33,15 @@ SCRIPT_SCHEMA = {
                 "properties": {
                     "query": {"type": "string", "description": "2-3 englische Suchwörter für ein Stockvideo"},
                     "scene": {"type": "string", "enum": ["tunnel", "cubes", "network", "waves"]},
+                    "card": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["big", "label"],
+                        "properties": {
+                            "big": {"type": "string", "description": "Zahl oder 1-2 Wörter, mit Ziffern, höchstens 12 Zeichen"},
+                            "label": {"type": "string", "description": "Erklärung, höchstens 30 Zeichen"},
+                        },
+                    },
                 },
             },
         },
@@ -46,6 +56,13 @@ REVIEW_SCHEMA = {
         "ok": {"type": "boolean"},
         "problems": {"type": "array", "items": {"type": "string"}},
     },
+}
+
+
+LENGTH_TEXT = {
+    "kurz": "55 bis 85 Wörter insgesamt (etwa 20 bis 40 Sekunden).",
+    "lang": "220 bis 250 Wörter insgesamt (65 bis 80 Sekunden). Baue eine Warum-Kette mit einem zweiten "
+            "Spannungsmoment in der Mitte und löse erst am Ende auf.",
 }
 
 
@@ -94,14 +111,17 @@ class Claude:
             search=True,
         )
 
-    def script(self, research: str, language: str, fmt: str, feedback: list[str]) -> dict:
+    def script(self, research: str, language: str, fmt: str, feedback: list[str],
+               length: str = "kurz") -> dict:
         extra = f"\nDer letzte Entwurf fiel durch. Behebe: {feedback}" if feedback else ""
         return self._ask(
             f"Schreibe aus dieser Recherche ein TikTok-Skript auf {language}, Format: {fmt}\n"
-            "55 bis 85 Wörter insgesamt (etwa 20 bis 40 Sekunden). Kurze, knackige Sätze mit höchstens 10 Wörtern, viel Tempo, keine Füllwörter. Erster Satz: Hook (überlege fünf und nimm den stärksten). "
+            f"{LENGTH_TEXT[length]} Kurze, knackige Sätze mit höchstens 10 Wörtern, viel Tempo, keine Füllwörter. Erster Satz: Hook (überlege fünf und nimm den stärksten). "
             "Letzter Satz: eine Frage an die Zuschauer. Keine Emojis, keine erfundenen Fakten, "
             "Zahlen und Abkürzungen so, wie eine Sprachausgabe sie richtig liest. "
-            f"3 bis 5 Hashtags.{extra}\n\nRECHERCHE:\n{research}",
+            "Bei Sätzen mit einer Zahl oder einem Vergleich gib in visuals eine card an, nur mit belegten Werten. "
+            "Beschreibung: 100 bis 200 Zeichen, Suchbegriff vorn. "
+            f"3 bis 4 Hashtags.{extra}\n\nRECHERCHE:\n{research}",
             schema=SCRIPT_SCHEMA,
         )
 

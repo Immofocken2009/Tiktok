@@ -90,3 +90,13 @@ auf `mode: auto` stellen.
 - Die Läufe verbrauchen die Nutzungslimits deines Claude-Abos, zusammen mit deinem Chatten.
 - Der Token läuft nach einem Jahr ab.
 - Ein abgebrochener Upload wird nie automatisch wiederholt, damit nichts doppelt erscheint.
+
+## Länge, Stil und Tests
+
+- `length`: `kurz`, `lang` (61 bis 95 s, Voraussetzung für Creator Rewards) oder `test`.
+- `style`: `hektisch`, `ruhig` oder `test`.
+- Bei `test` probiert der Bot beide Varianten und bevorzugt nach genug Zahlen die bessere. `list` zeigt sie an.
+
+## Vor der Veröffentlichung selbst klären
+
+Impressum im Profil, Kennzeichnung von Werbung und KI-Inhalten. `mode: review` lässt dich jedes Video vorher prüfen.

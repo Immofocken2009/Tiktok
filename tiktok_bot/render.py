@@ -1,5 +1,6 @@
 """9:16-Video: schnelle Stimme, unregelmäßige Schnitte, Zoom, Wackler, aufploppende Untertitel, Soundeffekte."""
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 W, H, FPS = 1080, 1920, 30
-TEXT_W, CX, CY = 860, 510, 820  # rechts und unten liegt die TikTok-Bedienung
+# Sicherer Bereich: x 120–780, y 288–1248 (rechts und unten liegt die TikTok-Bedienung)
+TEXT_W, CX, CY = 660, 450, 780
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 # Hintergrund oben, unten, Akzent (RGB)
 PALETTES = [
@@ -26,7 +28,8 @@ STYLES = ("network", "grid", "bubbles")
 SHOT_LENGTHS, SHOT_WEIGHTS = (0.3, 0.55, 0.85, 1.3, 2.4), (0.2, 0.25, 0.25, 0.2, 0.1)
 EFFECTS = ("punch", "slam", "whip", "glitch", "flash", "invert", "hart")
 POP_COLORS = ((255, 59, 92), (57, 255, 136), (0, 229, 255))
-HOOKS = ("STOPP!", "WARTE!", "KEIN WITZ", "WUSSTEST DU?", "NICHT WEGSCROLLEN")
+# Schnittstile: "hektisch" (Standard) und "ruhig" zum Vergleichen
+CALM_LENGTHS, CALM_WEIGHTS = (2.0, 2.6, 3.2, 4.0), (0.25, 0.3, 0.3, 0.15)
 PAUSE = 0.4         # Kunstpause vor dem letzten Satz
 BPM = 148
 RATE = 22050        # Abtastrate der Soundeffekte
@@ -220,17 +223,21 @@ def speak(text: str, voice: Path, out: Path, speed: float = 1.25,
     return trim(out)
 
 
-def shot_list(durations: list[float], words: list[tuple], seed: int = 0) -> list[tuple]:
+def shot_list(durations: list[float], words: list[tuple], seed: int = 0,
+              style: str = "hektisch") -> list[tuple]:
     """(Start, Segment-Nr., Einstellung im Segment, Effekt); Schnitte unregelmäßig auf Wortanfängen."""
     rng = np.random.default_rng(seed)
+    calm = style == "ruhig"
+    lengths, weights = (CALM_LENGTHS, CALM_WEIGHTS) if calm else (SHOT_LENGTHS, SHOT_WEIGHTS)
+    effects = ("punch", "hart") if calm else EFFECTS
     shots, target, effect = [], 0.0, "punch"
     for start, seg, _, _ in words:
         new = not shots or seg != shots[-1][1]
         if not new and (start - shots[-1][0] < target or sum(durations[:seg + 1]) - start < 0.25):
             continue
-        effect = str(rng.choice([e for e in EFFECTS if e != effect]))  # nie zweimal derselbe
+        effect = str(rng.choice([e for e in effects if e != effect]))  # nie zweimal derselbe
         shots.append((start, seg, 0 if new else shots[-1][2] + 1, effect))
-        target = float(rng.choice(SHOT_LENGTHS, p=SHOT_WEIGHTS))
+        target = float(rng.choice(lengths, p=weights))
     return shots
 
 
@@ -286,7 +293,8 @@ def sound_effects(cuts: list[tuple], total: float, out: Path, seed: int = 0,
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(RATE)
-        wav.writeframes((np.clip(track[:int(total * RATE)], -1, 1) * 32767).astype(np.int16).tobytes())
+        # 0.35: Beat und Effekte liegen rund 18 LU unter der Stimme
+        wav.writeframes((np.clip(track[:int(total * RATE)] * 0.35, -1, 1) * 32767).astype(np.int16).tobytes())
 
 
 def move(frame: np.ndarray, since: float, shot: int, t: float, effect: str) -> np.ndarray:
@@ -341,21 +349,51 @@ def speed_lines(frame: np.ndarray, since: float, seed: int, color: tuple) -> Non
         cv2.line(frame, points[0], points[1], color, 5, cv2.LINE_AA)
 
 
-def caption_styles(words: list[tuple], accent: tuple, seed: int) -> dict:
+def caption_styles(words: list[tuple], accent: tuple, seed: int, style: str = "hektisch") -> dict:
     """Je Wortgruppe: Größe, Höhe, Neigung, Farbe. Zahlen und Ausrufe knallen besonders."""
     rng = np.random.default_rng(seed + 7)
     styles = {}
     for _, seg, part, _ in words:
         if (seg, part) in styles:
             continue
+        if style == "ruhig":  # feste Position, feste Größe, keine Neigung
+            styles[seg, part] = (96, 1080, 0.0, accent)
+            continue
         loud = any(c.isdigit() for c in part) or part.endswith("!") or rng.random() < 0.18
         styles[seg, part] = (
             176 if loud else int(rng.choice((112, 132, 148))),
-            CY + int(rng.choice((-260, -90, 0, 0, 130, 300))),
+            CY + int(rng.choice((-230, -90, 0, 0, 120, 250))),
             float(rng.uniform(4, 10) if loud else rng.uniform(0, 5)) * float(rng.choice((-1, 1))),
             POP_COLORS[rng.integers(len(POP_COLORS))] if loud else accent,
         )
     return styles
+
+
+@lru_cache(maxsize=64)
+def card(big: str, label: str, accent: tuple) -> np.ndarray:
+    """Zahlenkarte: großer Wert, darunter eine kurze Erklärung."""
+    img = Image.new("RGBA", (TEXT_W, 330))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle((6, 6, TEXT_W - 7, 323), 36, fill=(12, 14, 26, 232), outline=(*accent, 255), width=8)
+    for text, size, y, color in ((big, 160, 125, (*accent, 255)), (label, 56, 255, (255, 255, 255, 255))):
+        font = ImageFont.truetype(FONT, size)
+        while size > 24 and font.getlength(text) > TEXT_W - 60:
+            size -= 4
+            font = ImageFont.truetype(FONT, size)
+        draw.text((TEXT_W / 2, y), text, font=font, fill=color, anchor="mm")
+    return np.array(img)
+
+
+def count_up(big: str, progress: float) -> str:
+    """Ganze Zahlen am Anfang hochzählen: '1000 mal' → '0 mal' … '1000 mal'."""
+    match = re.match(r"(\d{1,3}(?:\.\d{3})+|\d+)(?![,\d])(.*)", big)
+    if not match or progress >= 1:
+        return big
+    number = int(match[1].replace(".", ""))
+    if 1800 <= number <= 2100 and not match[2]:  # Jahreszahlen nicht zählen
+        return big
+    value = int(number * round(max(progress, 0) * 12) / 12)
+    return (f"{value:,}".replace(",", ".") if "." in match[1] else str(value)) + match[2]
 
 
 def tilt(sprite: np.ndarray, angle: float) -> np.ndarray:
@@ -378,7 +416,8 @@ def audio_args(music: Path | None) -> list[str]:
 
 def render(segments: list[str], voice: Path, out: Path, variant: int = 0,
            backgrounds: list | None = None, music: Path | None = None,
-           speed: float = 1.25, speaker: int | None = None, beat: bool = True) -> None:
+           speed: float = 1.25, speaker: int | None = None, beat: bool = True,
+           headline: str = "", cards: list | None = None, style: str = "hektisch") -> None:
     """backgrounds: je Satz eine Datei, eine Liste von Dateien (wird durchgeschnitten) oder None."""
     if not voice.exists():
         raise FileNotFoundError(f"Stimme fehlt: {voice} (siehe README)")
@@ -404,9 +443,10 @@ def render(segments: list[str], voice: Path, out: Path, variant: int = 0,
         sources = [item if isinstance(item, list) else [item] if item else []
                    for item in (backgrounds or [None] * len(segments))]
         videos = {p: VideoBackground(p) for items in sources for p in items}
-        shots = shot_list(durations, words, variant)
-        styles = caption_styles(words, accent, variant)
-        hook = HOOKS[variant % len(HOOKS)]
+        shots = shot_list(durations, words, variant, style)
+        styles = caption_styles(words, accent, variant, style)
+        cards = cards or []
+        starts = [sum(durations[:i]) for i in range(len(segments))]
         sound_effects(shots, total, tmp / "fx.wav", variant, riser_at, beat)
 
         encoder = subprocess.Popen(
@@ -438,8 +478,12 @@ def render(segments: list[str], voice: Path, out: Path, variant: int = 0,
                 frame = videos[items[in_segment % len(items)]].draw(t)
             else:
                 frame = background.draw(STYLES[(variant + shot) % len(STYLES)], t * 3)
-            frame = move(frame, since, shot, t, effect)
-            if effect in ("punch", "slam"):
+            if style == "ruhig":  # nur langsame Fahrt und ein kleiner Zoom beim Schnitt
+                zoom = 1.04 + 0.03 * since + (0.12 * max(0.0, 1 - since / 0.25) if effect == "punch" else 0)
+                frame = cv2.warpAffine(frame, cv2.getRotationMatrix2D((W / 2, H / 2), 0, zoom), (W, H))
+            else:
+                frame = move(frame, since, shot, t, effect)
+            if style != "ruhig" and effect in ("punch", "slam"):
                 speed_lines(frame, since, shot, accent)
             if riser_at and riser_at - PAUSE <= t < riser_at:  # Pause: abdunkeln und heranziehen
                 k = (t - riser_at + PAUSE) / PAUSE
@@ -452,12 +496,20 @@ def render(segments: list[str], voice: Path, out: Path, variant: int = 0,
             age = t - chunk_start
             scale = 0.45 + 0.55 * ease_back(age / 0.12)
             scale *= 1 + 0.10 * max(0.0, 1 - (t - start) / 0.12)
+            item = cards[seg] if seg < len(cards) else None
+            if style != "ruhig" and (item or (headline and t < 2.6)):
+                y = max(y, 900)  # Platz für Karte oder Überschrift
             jitter = max(0.0, 1 - age / 0.2) if size > 160 else 0.0
             sprite = caption(part, active, size, color)
             paste(frame, tilt(sprite, lean + 6 * jitter * math.sin(t * 60)), scale, y)
-            if t < 1.3:  # Aufmacher-Sticker
-                sticker = caption(hook, 0 if " " not in hook else int(t * 6) % len(hook.split()), 104, POP_COLORS[0])
-                paste(frame, tilt(sticker, -7 + 4 * math.sin(t * 18)), 0.4 + 0.6 * ease_back(t / 0.2), 330)
+            if headline and t < 2.6:  # Überschrift sagt ab Bild 1, worum es geht
+                sprite = caption(headline, -1, 84, accent)
+                sway = 0 if style == "ruhig" else 2.5 * math.sin(t * 14) * max(0.0, 1 - t)
+                paste(frame, tilt(sprite, sway), 0.75 + 0.25 * ease_back(t / 0.18), 450)
+            elif item:
+                age = t - starts[seg]
+                big = count_up(item["big"], age / 0.7)
+                paste(frame, card(big, item.get("label", ""), accent), 0.5 + 0.5 * ease_back(age / 0.2), 470)
             cv2.rectangle(frame, (0, 0), (max(1, int(W * t / total)), 14), accent, -1)
             try:
                 encoder.stdin.write(frame.tobytes())

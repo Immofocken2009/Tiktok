@@ -12,7 +12,7 @@ log = logging.getLogger("tiktok_bot")
 
 
 def caption_of(script: dict) -> str:
-    tags = " ".join("#" + t.lstrip("#").replace(" ", "") for t in script["hashtags"][:5])
+    tags = " ".join("#" + t.lstrip("#").replace(" ", "") for t in script["hashtags"][:4])
     credit = f" Videos: {', '.join(script['credits'])}" if script.get("credits") else ""
     return f"{script['caption']}{credit} {tags}".strip()
 
@@ -76,6 +76,10 @@ def publish(cfg: dict, con, video_id: int) -> None:
         notify.send(f"Upload noch offen, wird beim nächsten Lauf geprüft: {row['title']}")
 
 
+# erlaubte Dauer in Sekunden; "lang" liegt über einer Minute (Voraussetzung für Creator Rewards)
+LIMITS = {"lang": (61, 95)}
+
+
 def produce(cfg: dict, claude, script: dict, path: Path) -> list[str]:
     """Rendern und ansehen lassen. Fällt es durch, zweiter Versuch ohne fremdes Material."""
     seed = datetime.now().toordinal()
@@ -85,7 +89,10 @@ def produce(cfg: dict, claude, script: dict, path: Path) -> list[str]:
         clips, credits = backgrounds.pick_shots(len(script["segments"]), script.get("visuals", []),
                                                 cfg, seed, sources)
         render.render(script["segments"], cfg["voice"], path, variant=seed, backgrounds=clips, speed=cfg.get("speed", 1.25), speaker=cfg.get("speaker"), beat=cfg.get("beat", True),
-                      music=music[seed % len(music)] if music else None)
+                      music=music[seed % len(music)] if music else None,
+                      headline=script.get("headline") or script["title"],
+                      cards=[v.get("card") for v in script.get("visuals", [])],
+                      style=script.get("variant", {}).get("style", "hektisch"))
         script["credits"] = credits
         sheet = path.with_suffix(".jpg")
         render.contact_sheet(path, sheet, render.duration(path))
@@ -105,24 +112,29 @@ def run(cfg: dict, con, claude: Claude | None = None, force: bool = False) -> No
     claude = claude or Claude(cfg["model"], cfg.get("claude_bin", "claude"))
     name = formats.choose(con, list(cfg["formats"]), cfg["explore_share"])
     fmt = f"{name}: {cfg['formats'][name]}"
+    variant = {key: formats.pick_variant(con, key, cfg.get(key, default), options, cfg["explore_share"])
+               for key, default, options in (("length", "kurz", ("kurz", "lang")),
+                                             ("style", "hektisch", ("hektisch", "ruhig")))}
+    low, high = LIMITS.get(variant["length"], (cfg["min_seconds"], cfg["max_seconds"]))
     research = claude.research(cfg["topic"], cfg["language"], fmt, db.recent_titles(con))
 
     problems: list[str] = []
     for attempt in range(cfg["script_attempts"]):
-        script = claude.script(research, cfg["language"], fmt, problems)
+        script = claude.script(research, cfg["language"], fmt, problems, variant["length"])
         if not script["segments"] or not script["sources"]:
             problems = ["Skript ohne Text oder ohne Quellen"]
             continue
         review = claude.review(script)
+        script["variant"] = variant
         if not review["ok"]:
             problems = review["problems"]
             continue
         path = cfg["data_dir"] / "videos" / f"{datetime.now():%Y%m%d-%H%M%S}.mp4"
         flaws = produce(cfg, claude, script, path)
         seconds = render.duration(path)
-        if not cfg["min_seconds"] <= seconds <= cfg["max_seconds"]:
+        if not low <= seconds <= high:
             problems = [f"Video ist {seconds:.0f} s lang, erlaubt sind "
-                        f"{cfg['min_seconds']} bis {cfg['max_seconds']} s"]
+                        f"{low} bis {high} s"]
             continue
         video_id = db.add(con, "review", name, script, path, note="; ".join(flaws))
         if cfg["mode"] == "auto" and not flaws:
