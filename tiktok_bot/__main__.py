@@ -3,7 +3,7 @@ import fcntl
 import json
 import logging
 
-from . import config, db, notify, pipeline, render
+from . import backgrounds, config, db, notify, pipeline, render
 
 
 def main() -> None:
@@ -13,6 +13,8 @@ def main() -> None:
     run.add_argument("--force", action="store_true", help="auch wenn es heute schon ein Video gibt")
     sub.add_parser("demo", help="Testvideo ohne API-Keys rendern")
     sub.add_parser("list", help="letzte Videos anzeigen")
+    library = sub.add_parser("backgrounds", help="Blender-Szenen vorrendern (einmalig)")
+    library.add_argument("--scene", choices=backgrounds.SCENES)
     sub.add_parser("stats", help="Zahlen holen")
     for name in ("approve", "reject"):
         sub.add_parser(name).add_argument("id", type=int)
@@ -24,13 +26,18 @@ def main() -> None:
 
     if args.command == "demo":
         out = cfg["data_dir"] / "demo.mp4"
-        render.render(
-            ["Dein Handy hat mehr Rechenleistung als die Computer der Mondlandung.",
+        demo = ["Dein Handy hat mehr Rechenleistung als die Computer der Mondlandung.",
              "Der Bordcomputer von Apollo lief mit etwa einem Megahertz.",
              "Heutige Smartphones takten tausende Male schneller.",
-             "Hättest du das gedacht?"],
-            cfg["voice"], out)
+             "Hättest du das gedacht?"]
+        visuals = [{"scene": s} for s in backgrounds.SCENES]
+        clips, _ = backgrounds.pick(len(demo), visuals, cfg, 1, ["blender"])
+        render.render(demo, cfg["voice"], out, backgrounds=clips)
         print(out)
+        return
+
+    if args.command == "backgrounds":
+        backgrounds.build_library(cfg, args.scene)
         return
 
     con = db.connect(cfg["data_dir"])

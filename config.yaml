@@ -12,6 +12,11 @@ min_seconds: 15
 max_seconds: 60
 script_attempts: 2          # neuer Versuch, wenn die Prüfung durchfällt
 
+# Reihenfolge der Bildquellen; ohne Treffer läuft der 2D-Hintergrund
+visuals: [clips, pexels, blender]
+blender_bin: blender
+blender_samples: 12         # mehr = sauberer, aber langsamer
+
 privacy_level: PUBLIC_TO_EVERYONE
 explore_share: 0.3          # Anteil Videos, die ein anderes Format testen
 

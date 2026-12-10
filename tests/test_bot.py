@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from tiktok_bot import db, formats, llm, pipeline, render, uploadpost
+from tiktok_bot import backgrounds, db, formats, llm, pipeline, render, uploadpost
 
 SCRIPT = {"title": "T", "caption": "Text", "hashtags": ["#a", "b c"],
           "segments": ["Eins zwei drei."], "sources": ["https://example.com"]}
@@ -52,6 +52,9 @@ class FakeClaude:
     def review(self, script):
         return {"ok": self.ok, "problems": [] if self.ok else ["falsch"]}
 
+    def visual_check(self, sheet):
+        return {"ok": True, "problems": []}
+
 
 def cfg(tmp_path, mode="review"):
     return {"mode": mode, "data_dir": tmp_path, "voice": tmp_path / "v.onnx", "model": "m",
@@ -66,6 +69,8 @@ def offline(monkeypatch):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(render, "render", lambda *a, **k: None)
     monkeypatch.setattr(render, "duration", lambda p: 25.0)
+    monkeypatch.setattr(render, "contact_sheet", lambda *a: None)
+    monkeypatch.delenv("PEXELS_API_KEY", raising=False)
 
 
 def test_failed_review_never_uploads(con, tmp_path, monkeypatch):
@@ -117,3 +122,26 @@ def test_claude_errors_are_raised(tmp_path):
     binary = fake_claude_binary(tmp_path, {"is_error": True, "result": "usage limit reached"})
     with pytest.raises(RuntimeError, match="usage limit"):
         llm.Claude("sonnet", binary)._ask("hi")
+
+
+def test_failed_picture_check_is_never_auto_posted(con, tmp_path, monkeypatch):
+    monkeypatch.setattr(uploadpost, "upload", lambda *a: pytest.fail("Upload"))
+
+    class Blurry(FakeClaude):
+        def visual_check(self, sheet):
+            return {"ok": False, "problems": ["unlesbar"]}
+
+    pipeline.run(cfg(tmp_path, "auto"), con, Blurry(True))
+    row = db.get(con, 1)
+    assert row["status"] == "review" and row["note"] == "unlesbar"
+
+
+def test_picks_matching_blender_scene(tmp_path):
+    library = tmp_path / "backgrounds"
+    library.mkdir()
+    for name in ("tunnel-blau.mp4", "waves-gold.mp4", "cubes-gold.part.mp4"):
+        (library / name).touch()
+    paths, credits = backgrounds.pick(2, [{"scene": "waves"}, {"scene": "cubes"}],
+                                      {"data_dir": tmp_path}, 1, ["blender"])
+    assert paths[0].name == "waves-gold.mp4" and not paths[1].name.endswith(".part.mp4")
+    assert credits == []

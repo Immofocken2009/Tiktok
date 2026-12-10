@@ -6,11 +6,12 @@ import json
 import os
 import subprocess
 import tempfile
+from pathlib import Path
 
 SCRIPT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["title", "caption", "hashtags", "segments", "sources"],
+    "required": ["title", "caption", "hashtags", "segments", "visuals", "sources"],
     "properties": {
         "title": {"type": "string", "description": "Kurzer interner Titel"},
         "caption": {"type": "string", "description": "TikTok-Beschreibung ohne Hashtags"},
@@ -21,6 +22,19 @@ SCRIPT_SCHEMA = {
             "description": "Sprechertext, ein kurzer Satz pro Eintrag; der erste ist der Hook",
         },
         "sources": {"type": "array", "items": {"type": "string"}},
+        "visuals": {
+            "type": "array",
+            "description": "Genau ein Eintrag je Satz in segments",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["query", "scene"],
+                "properties": {
+                    "query": {"type": "string", "description": "2-3 englische Suchwörter für ein Stockvideo"},
+                    "scene": {"type": "string", "enum": ["tunnel", "cubes", "network", "waves"]},
+                },
+            },
+        },
     },
 }
 
@@ -40,12 +54,13 @@ class Claude:
         self.model = model
         self.binary = binary
 
-    def _ask(self, prompt: str, *, search: bool = False, schema: dict | None = None):
-        tools = "WebSearch" if search else ""
+    def _ask(self, prompt: str, *, search: bool = False, schema: dict | None = None,
+             folder: str | None = None):
+        tools = "WebSearch" if search else "Read" if folder else ""
         command = [self.binary, "-p", "--model", self.model, "--output-format", "json",
                    "--tools", tools, "--strict-mcp-config", "--safe-mode",
                    "--no-session-persistence"]
-        if search:
+        if tools:
             command += ["--allowedTools", tools]
         if schema:
             command += ["--json-schema", json.dumps(schema)]
@@ -55,7 +70,7 @@ class Claude:
         # Leerer Ordner: keine Projektdateien oder Hooks im Kontext
         with tempfile.TemporaryDirectory() as empty:
             done = subprocess.run(command, input=prompt, capture_output=True, text=True,
-                                  cwd=empty, env=env, timeout=900)
+                                  cwd=folder or empty, env=env, timeout=900)
         try:
             reply = json.loads(done.stdout)
         except json.JSONDecodeError:
@@ -83,7 +98,7 @@ class Claude:
         extra = f"\nDer letzte Entwurf fiel durch. Behebe: {feedback}" if feedback else ""
         return self._ask(
             f"Schreibe aus dieser Recherche ein TikTok-Skript auf {language}, Format: {fmt}\n"
-            "55 bis 85 Wörter insgesamt (etwa 20 bis 40 Sekunden). Erster Satz: Hook. "
+            "55 bis 85 Wörter insgesamt (etwa 20 bis 40 Sekunden). Erster Satz: Hook (überlege fünf und nimm den stärksten). "
             "Letzter Satz: eine Frage an die Zuschauer. Keine Emojis, keine erfundenen Fakten, "
             "Zahlen und Abkürzungen so, wie eine Sprachausgabe sie richtig liest. "
             f"3 bis 5 Hashtags.{extra}\n\nRECHERCHE:\n{research}",
@@ -98,4 +113,13 @@ class Claude:
             "Gefährliches zum Nachmachen, unbezeichnete Werbung, Verstöße gegen TikTok-Regeln. "
             "ok ist nur dann true, wenn nichts falsch, unbelegt oder riskant ist.\n\n" + text,
             search=True, schema=REVIEW_SCHEMA,
+        )
+
+    def visual_check(self, sheet: Path) -> dict:
+        return self._ask(
+            f"Öffne das Bild {sheet.name}: sechs Standbilder eines TikTok-Videos. "
+            "ok ist false, wenn Untertitel schlecht lesbar oder abgeschnitten sind, ein Bild "
+            "leer oder kaputt ist, oder fremde Logos, Wasserzeichen oder Anstößiges zu sehen sind. "
+            "Geschmacksfragen sind kein Problem.",
+            folder=str(sheet.parent), schema=REVIEW_SCHEMA,
         )

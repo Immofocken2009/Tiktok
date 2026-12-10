@@ -128,6 +128,36 @@ class Background:
         return frame
 
 
+class VideoBackground:
+    """Spielt eine Videodatei in Schleife, auf 9:16 zugeschnitten und abgedunkelt."""
+
+    def __init__(self, path: Path):
+        self.path = str(path)
+        self.capture = cv2.VideoCapture(self.path)
+        self.fps = self.capture.get(cv2.CAP_PROP_FPS) or 30
+        self.position = -1
+        self.image = None
+
+    def draw(self, t: float) -> np.ndarray:
+        target = int(t * self.fps)
+        while self.position < target:
+            ok, raw = self.capture.read()
+            if not ok:  # Ende erreicht: von vorn
+                self.capture.release()
+                self.capture = cv2.VideoCapture(self.path)
+                ok, raw = self.capture.read()
+                if not ok:
+                    raise RuntimeError(f"Video nicht lesbar: {self.path}")
+            self.position += 1
+            if self.position == target or self.image is None:
+                scale = max(W / raw.shape[1], H / raw.shape[0])
+                big = cv2.resize(raw, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+                y, x = (big.shape[0] - H) // 2, (big.shape[1] - W) // 2
+                crop = cv2.convertScaleAbs(big[y:y + H, x:x + W], alpha=0.65)
+                self.image = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+        return self.image.copy()
+
+
 def ease_back(t: float) -> float:
     """0 → 1 mit leichtem Überschwingen."""
     t = min(max(t, 0.0), 1.0) - 1
@@ -155,7 +185,17 @@ def speak(text: str, voice: Path, out: Path) -> float:
         return wav.getnframes() / wav.getframerate()
 
 
-def render(segments: list[str], voice: Path, out: Path, variant: int = 0) -> None:
+def audio_args(music: Path | None) -> list[str]:
+    """Lautheit wie bei Social Media üblich; Musik (falls vorhanden) leise darunter."""
+    if not music:
+        return ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+    return ["-stream_loop", "-1", "-i", str(music), "-filter_complex",
+            "[2:a]volume=0.12[m];[1:a][m]amix=inputs=2:duration=first:normalize=0,"
+            "loudnorm=I=-14:TP=-1.5:LRA=11[a]", "-map", "0:v", "-map", "[a]"]
+
+
+def render(segments: list[str], voice: Path, out: Path, variant: int = 0,
+           backgrounds: list | None = None, music: Path | None = None) -> None:
     if not voice.exists():
         raise FileNotFoundError(f"Stimme fehlt: {voice} (siehe README)")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -171,12 +211,14 @@ def render(segments: list[str], voice: Path, out: Path, variant: int = 0) -> Non
         total = sum(durations)
         words = timeline(segments, durations)
         background = Background(palette, variant)
+        videos = {p: VideoBackground(p) for p in set(backgrounds or []) if p}
 
         encoder = subprocess.Popen(
             ["ffmpeg", "-y", "-loglevel", "error",
              "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
              "-f", "concat", "-safe", "0", "-i", str(tmp / "audio.txt"),
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+             *audio_args(music),
+             "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
              "-c:a", "aac", "-ar", "44100", "-b:a", "128k", "-shortest",
              "-movflags", "+faststart", str(out)],
             stdin=subprocess.PIPE,
@@ -193,8 +235,12 @@ def render(segments: list[str], voice: Path, out: Path, variant: int = 0) -> Non
                 chunk_start, previous = start, (seg, part)
 
             # Jeder Satz bekommt einen anderen Hintergrund
-            frame = background.draw(STYLES[(variant + seg) % len(STYLES)], t)
             since = t - segment_start
+            source = backgrounds[seg] if backgrounds else None
+            if source:
+                frame = videos[source].draw(t)
+            else:
+                frame = background.draw(STYLES[(variant + seg) % len(STYLES)], t)
             if seg and since < 0.2:  # kurzer Blitz beim Szenenwechsel
                 frame = cv2.addWeighted(frame, 1.0, np.full_like(frame, accent), 0.35 * (1 - since / 0.2), 0)
             scale = 0.6 + 0.4 * ease_back((t - chunk_start) / 0.22)
@@ -210,6 +256,13 @@ def render(segments: list[str], voice: Path, out: Path, variant: int = 0) -> Non
             pass
         if encoder.wait() != 0:
             raise RuntimeError("ffmpeg ist fehlgeschlagen")
+
+
+def contact_sheet(video: Path, out: Path, seconds: float) -> None:
+    """Sechs Standbilder in einem Bild, für die Sichtprüfung."""
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf",
+                    f"fps=6/{seconds:.3f},scale=360:-1,tile=3x2", "-frames:v", "1", str(out)],
+                   check=True)
 
 
 def duration(path: Path) -> float:

@@ -6,7 +6,7 @@ Websuche) → Skript → zweite Claude-Prüfung → Video rendern (Piper + ffmpe
 ## Installation (Debian/Ubuntu, z. B. LXC)
 
 ```bash
-sudo apt install -y git curl ffmpeg python3-venv fonts-dejavu-core
+sudo apt install -y git curl ffmpeg blender python3-venv fonts-dejavu-core
 sudo useradd --system --create-home --shell /usr/sbin/nologin tiktok
 sudo git clone https://github.com/Immofocken2009/Tiktok.git /opt/tiktok
 sudo chown -R tiktok: /opt/tiktok
@@ -53,6 +53,27 @@ sudo cp deploy/tiktok-bot.* /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now tiktok-bot.timer
 ```
+
+## Bildquellen
+
+Pro Satz nimmt der Bot die erste Quelle aus `visuals`, die etwas Passendes hat:
+
+1. **Eigene Clips** in `assets/clips/`. Der Dateiname sind englische Stichwörter, z. B. `server-rack.mp4`.
+2. **Pexels-Stockvideos**, wenn `PEXELS_API_KEY` gesetzt ist. Die Urheber werden in der Beschreibung genannt.
+3. **Blender-Szenen** (tunnel, cubes, network, waves in vier Farben).
+4. Sonst der animierte 2D-Hintergrund.
+
+Die Blender-Szenen einmal vorrendern. Auf der CPU dauert das mehrere Stunden, abbrechen und neu starten ist möglich:
+
+```bash
+sudo -u tiktok -H .venv/bin/python -m tiktok_bot backgrounds
+```
+
+MP3-Dateien in `assets/music/` laufen leise als Hintergrundmusik. Nur Musik verwenden, deren Lizenz
+das erlaubt.
+
+Vor der Freigabe sieht sich Claude sechs Standbilder an. Fallen sie durch, wird ohne fremdes
+Material neu gerendert; bleibt ein Problem, wird nie automatisch gepostet.
 
 ## Vollautomatik
 

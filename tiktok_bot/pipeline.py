@@ -4,7 +4,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import db, formats, notify, render, uploadpost
+from . import backgrounds, db, formats, notify, render, uploadpost
+from .config import ROOT
 from .llm import Claude
 
 log = logging.getLogger("tiktok_bot")
@@ -12,7 +13,8 @@ log = logging.getLogger("tiktok_bot")
 
 def caption_of(script: dict) -> str:
     tags = " ".join("#" + t.lstrip("#").replace(" ", "") for t in script["hashtags"][:5])
-    return f"{script['caption']} {tags}".strip()
+    credit = f" Videos: {', '.join(script['credits'])} / Pexels" if script.get("credits") else ""
+    return f"{script['caption']}{credit} {tags}".strip()
 
 
 def collect(con) -> int:
@@ -74,6 +76,27 @@ def publish(cfg: dict, con, video_id: int) -> None:
         notify.send(f"Upload noch offen, wird beim nächsten Lauf geprüft: {row['title']}")
 
 
+def produce(cfg: dict, claude, script: dict, path: Path) -> list[str]:
+    """Rendern und ansehen lassen. Fällt es durch, zweiter Versuch ohne fremdes Material."""
+    seed = datetime.now().toordinal()
+    music = sorted((ROOT / "assets" / "music").glob("*.mp3"))
+    problems: list[str] = []
+    for sources in (None, ["blender"]):
+        clips, credits = backgrounds.pick(len(script["segments"]), script.get("visuals", []),
+                                          cfg, seed, sources)
+        render.render(script["segments"], cfg["voice"], path, variant=seed, backgrounds=clips,
+                      music=music[seed % len(music)] if music else None)
+        script["credits"] = credits
+        sheet = path.with_suffix(".jpg")
+        render.contact_sheet(path, sheet, render.duration(path))
+        check = claude.visual_check(sheet)
+        if check["ok"]:
+            return []
+        problems = check["problems"]
+        log.warning("Sichtprüfung: %s", "; ".join(problems))
+    return problems
+
+
 def run(cfg: dict, con, claude: Claude | None = None, force: bool = False) -> None:
     collect(con)
     if db.done_today(con) and not force:
@@ -95,17 +118,18 @@ def run(cfg: dict, con, claude: Claude | None = None, force: bool = False) -> No
             problems = review["problems"]
             continue
         path = cfg["data_dir"] / "videos" / f"{datetime.now():%Y%m%d-%H%M%S}.mp4"
-        render.render(script["segments"], cfg["voice"], path, variant=datetime.now().toordinal())
+        flaws = produce(cfg, claude, script, path)
         seconds = render.duration(path)
         if not cfg["min_seconds"] <= seconds <= cfg["max_seconds"]:
             problems = [f"Video ist {seconds:.0f} s lang, erlaubt sind "
                         f"{cfg['min_seconds']} bis {cfg['max_seconds']} s"]
             continue
-        video_id = db.add(con, "review", name, script, path)
-        if cfg["mode"] == "auto":
+        video_id = db.add(con, "review", name, script, path, note="; ".join(flaws))
+        if cfg["mode"] == "auto" and not flaws:
             publish(cfg, con, video_id)
         else:
-            notify.send(f"Video {video_id} wartet auf Freigabe: {script['title']} ({path})")
+            hint = f" Bildprüfung: {'; '.join(flaws)}" if flaws else ""
+            notify.send(f"Video {video_id} wartet auf Freigabe: {script['title']} ({path}){hint}")
         return
 
     db.add(con, "rejected", name, script, None, note="; ".join(problems))
