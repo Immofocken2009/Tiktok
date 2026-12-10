@@ -147,10 +147,13 @@ def test_picks_matching_blender_scene(tmp_path):
     assert credits == []
 
 
-def test_shots_cut_often_and_on_words():
-    words = render.timeline(["eins zwei drei vier fünf sechs sieben acht", "neun zehn"], [4.0, 1.0])
-    shots = render.shot_list([4.0, 1.0], words)
+def test_shots_are_irregular_and_on_words():
+    text = ["eins zwei drei vier fünf sechs sieben acht " * 4, "neun zehn"]
+    words = render.timeline(text, [12.0, 1.0])
+    shots = render.shot_list([12.0, 1.0], words, 3)
     starts = {w[0] for w in words}
     assert all(s[0] in starts for s in shots)
-    assert [s[2] for s in shots if s[1] == 0] == [0, 1, 2]
-    assert [s[2] for s in shots if s[1] == 1] == [0]
+    lengths = {round(b[0] - a[0], 1) for a, b in zip(shots, shots[1:])}
+    assert len(lengths) >= 3
+    assert all(a[3] != b[3] for a, b in zip(shots, shots[1:]))
+    assert [s[1] for s in shots if s[2] == 0] == [0, 1]
