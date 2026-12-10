@@ -1,0 +1,112 @@
+import json
+import logging
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from . import db, formats, notify, render, uploadpost
+from .llm import Claude
+
+log = logging.getLogger("tiktok_bot")
+
+
+def caption_of(script: dict) -> str:
+    tags = " ".join("#" + t.lstrip("#").replace(" ", "") for t in script["hashtags"][:5])
+    return f"{script['caption']} {tags}".strip()
+
+
+def collect(con) -> int:
+    """Offene Uploads klären und Zahlen der letzten 30 Tage holen."""
+    if not uploadpost.configured():
+        return 0
+    for row in con.execute("SELECT id, request_id FROM videos WHERE status = 'uploading'").fetchall():
+        try:
+            state = uploadpost.status(row["request_id"])
+        except Exception as error:
+            log.warning("Status für Video %s nicht abrufbar: %s", row["id"], error)
+            continue
+        if uploadpost.tiktok_result(state).get("success"):
+            _mark_posted(con, row["id"])
+        elif state.get("status") in ("completed", "failed", "not_found"):
+            db.update(con, row["id"], status="failed", note=json.dumps(state)[:500])
+
+    count = 0
+    rows = con.execute(
+        "SELECT id, request_id FROM videos WHERE status = 'posted' "
+        "AND posted >= datetime('now', '-30 days')"
+    ).fetchall()
+    for row in rows:
+        try:
+            data = uploadpost.metrics(row["request_id"])
+        except Exception as error:
+            log.warning("Zahlen für Video %s nicht abrufbar: %s", row["id"], error)
+            continue
+        if data:
+            db.update(con, row["id"], metrics=json.dumps(data))
+            count += 1
+    return count
+
+
+def _mark_posted(con, video_id: int) -> None:
+    db.update(con, video_id, status="posted",
+              posted=con.execute("SELECT datetime('now')").fetchone()[0])
+
+
+def publish(cfg: dict, con, video_id: int) -> None:
+    row = db.get(con, video_id)
+    if row is None or row["status"] != "review":
+        raise SystemExit(f"Video {video_id} wartet nicht auf Freigabe.")
+    if not uploadpost.configured():
+        raise SystemExit("UPLOAD_POST_API_KEY und UPLOAD_POST_USER fehlen in .env")
+    request_id = uuid.uuid4().hex
+    # Vor dem Upload speichern: bricht er ab, wird nie ein zweites Mal gesendet
+    db.update(con, video_id, status="uploading", request_id=request_id)
+    uploadpost.upload(Path(row["path"]), caption_of(json.loads(row["script"])),
+                      cfg["privacy_level"], request_id)
+    result = uploadpost.wait(request_id)
+    if result:
+        _mark_posted(con, video_id)
+        notify.send(f"Gepostet: {row['title']}")
+    elif result is False:
+        db.update(con, video_id, status="failed")
+        notify.send(f"TikTok hat den Upload abgelehnt: {row['title']}")
+    else:
+        notify.send(f"Upload noch offen, wird beim nächsten Lauf geprüft: {row['title']}")
+
+
+def run(cfg: dict, con, claude: Claude | None = None, force: bool = False) -> None:
+    collect(con)
+    if db.done_today(con) and not force:
+        log.info("Für heute gibt es schon ein Video.")
+        return
+    claude = claude or Claude(cfg["model"])
+    name = formats.choose(con, list(cfg["formats"]), cfg["explore_share"])
+    fmt = f"{name}: {cfg['formats'][name]}"
+    research = claude.research(cfg["topic"], cfg["language"], fmt, db.recent_titles(con))
+
+    problems: list[str] = []
+    for attempt in range(cfg["script_attempts"]):
+        script = claude.script(research, cfg["language"], fmt, problems)
+        if not script["segments"] or not script["sources"]:
+            problems = ["Skript ohne Text oder ohne Quellen"]
+            continue
+        review = claude.review(script)
+        if not review["ok"]:
+            problems = review["problems"]
+            continue
+        path = cfg["data_dir"] / "videos" / f"{datetime.now():%Y%m%d-%H%M%S}.mp4"
+        render.render(script["segments"], cfg["voice"], path, variant=datetime.now().toordinal())
+        seconds = render.duration(path)
+        if not cfg["min_seconds"] <= seconds <= cfg["max_seconds"]:
+            problems = [f"Video ist {seconds:.0f} s lang, erlaubt sind "
+                        f"{cfg['min_seconds']} bis {cfg['max_seconds']} s"]
+            continue
+        video_id = db.add(con, "review", name, script, path)
+        if cfg["mode"] == "auto":
+            publish(cfg, con, video_id)
+        else:
+            notify.send(f"Video {video_id} wartet auf Freigabe: {script['title']} ({path})")
+        return
+
+    db.add(con, "rejected", name, script, None, note="; ".join(problems))
+    notify.send(f"Heute kein Video, Prüfung nicht bestanden: {'; '.join(problems)}")

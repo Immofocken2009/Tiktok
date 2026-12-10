@@ -1,0 +1,11 @@
+[Unit]
+Description=TikTok-Bot (täglicher Lauf)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=tiktok
+WorkingDirectory=/opt/tiktok
+ExecStart=/opt/tiktok/.venv/bin/python -m tiktok_bot run
+TimeoutStartSec=45min

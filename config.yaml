@@ -1,0 +1,22 @@
+# review = Video erzeugen und auf "approve" warten
+# auto   = nach bestandener Prüfung direkt posten
+mode: review
+
+language: Deutsch
+topic: überraschende Technik-Fakten
+model: claude-sonnet-5-5
+
+voice: voices/de_DE-thorsten-medium.onnx
+min_seconds: 15
+max_seconds: 60
+script_attempts: 2          # neuer Versuch, wenn die Prüfung durchfällt
+
+privacy_level: PUBLIC_TO_EVERYONE
+explore_share: 0.3          # Anteil Videos, die ein anderes Format testen
+
+formats:
+  fakt: Eine überraschende Behauptung, dann die Erklärung.
+  mythos: "Mythos oder Wahrheit: verbreitete Annahme prüfen und auflösen."
+  top3: Drei kurze Punkte, der stärkste zuletzt.
+  quiz: Frage mit zwei oder drei Antworten, Auflösung am Ende.
+  story: Kurze wahre Geschichte aus der Technik mit Wendung.
