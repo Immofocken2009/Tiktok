@@ -13,7 +13,7 @@ sudo chown -R tiktok: /opt/tiktok
 cd /opt/tiktok
 sudo -u tiktok python3 -m venv .venv
 sudo -u tiktok .venv/bin/pip install -r requirements.txt
-sudo -u tiktok .venv/bin/python -m piper.download_voices de_DE-thorsten-medium --data-dir voices
+sudo -u tiktok .venv/bin/python -m piper.download_voices de_DE-thorsten-high --data-dir voices
 sudo -u tiktok cp .env.example .env && sudo chmod 600 .env
 sudo -u tiktok .venv/bin/python -m tiktok_bot demo   # Testvideo: data/demo.mp4
 ```

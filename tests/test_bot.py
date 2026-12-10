@@ -145,3 +145,12 @@ def test_picks_matching_blender_scene(tmp_path):
                                       {"data_dir": tmp_path}, 1, ["blender"])
     assert paths[0].name == "waves-gold.mp4" and not paths[1].name.endswith(".part.mp4")
     assert credits == []
+
+
+def test_shots_cut_often_and_on_words():
+    words = render.timeline(["eins zwei drei vier fünf sechs sieben acht", "neun zehn"], [4.0, 1.0])
+    shots = render.shot_list([4.0, 1.0], words)
+    starts = {w[0] for w in words}
+    assert all(s[0] in starts for s in shots)
+    assert [s[2] for s in shots if s[1] == 0] == [0, 1, 2]
+    assert [s[2] for s in shots if s[1] == 1] == [0]

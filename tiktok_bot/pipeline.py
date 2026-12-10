@@ -82,9 +82,9 @@ def produce(cfg: dict, claude, script: dict, path: Path) -> list[str]:
     music = sorted((ROOT / "assets" / "music").glob("*.mp3"))
     problems: list[str] = []
     for sources in (None, ["blender"]):
-        clips, credits = backgrounds.pick(len(script["segments"]), script.get("visuals", []),
-                                          cfg, seed, sources)
-        render.render(script["segments"], cfg["voice"], path, variant=seed, backgrounds=clips,
+        clips, credits = backgrounds.pick_shots(len(script["segments"]), script.get("visuals", []),
+                                                cfg, seed, sources)
+        render.render(script["segments"], cfg["voice"], path, variant=seed, backgrounds=clips, speed=cfg.get("speed", 1.25), speaker=cfg.get("speaker"),
                       music=music[seed % len(music)] if music else None)
         script["credits"] = credits
         sheet = path.with_suffix(".jpg")

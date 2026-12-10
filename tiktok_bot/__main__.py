@@ -31,8 +31,8 @@ def main() -> None:
              "Heutige Smartphones takten tausende Male schneller.",
              "Hättest du das gedacht?"]
         visuals = [{"scene": s} for s in backgrounds.SCENES]
-        clips, _ = backgrounds.pick(len(demo), visuals, cfg, 1, ["blender"])
-        render.render(demo, cfg["voice"], out, backgrounds=clips)
+        clips, _ = backgrounds.pick_shots(len(demo), visuals, cfg, 1, ["blender"])
+        render.render(demo, cfg["voice"], out, backgrounds=clips, speed=cfg.get("speed", 1.25), speaker=cfg.get("speaker"))
         print(out)
         return
 

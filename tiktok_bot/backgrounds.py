@@ -132,3 +132,17 @@ def pick(segments: int, visuals: list[dict], cfg: dict, seed: int,
                 break
         paths.append(found)
     return paths, credits
+
+
+def pick_shots(segments: int, visuals: list[dict], cfg: dict, seed: int,
+               sources: list[str] | None = None, takes: int = 3) -> tuple[list[list[Path]], list[str]]:
+    """Je Satz bis zu `takes` verschiedene Clips, zwischen denen geschnitten wird."""
+    found: list[list[Path]] = [[] for _ in range(segments)]
+    credits: list[str] = []
+    for take in range(takes):
+        paths, authors = pick(segments, visuals, cfg, seed + 101 * take, sources)
+        for items, path in zip(found, paths):
+            if path and path not in items:
+                items.append(path)
+        credits += [a for a in authors if a not in credits]
+    return found, credits

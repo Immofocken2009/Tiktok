@@ -98,7 +98,7 @@ class Claude:
         extra = f"\nDer letzte Entwurf fiel durch. Behebe: {feedback}" if feedback else ""
         return self._ask(
             f"Schreibe aus dieser Recherche ein TikTok-Skript auf {language}, Format: {fmt}\n"
-            "55 bis 85 Wörter insgesamt (etwa 20 bis 40 Sekunden). Erster Satz: Hook (überlege fünf und nimm den stärksten). "
+            "55 bis 85 Wörter insgesamt (etwa 20 bis 40 Sekunden). Kurze, knackige Sätze mit höchstens 10 Wörtern, viel Tempo, keine Füllwörter. Erster Satz: Hook (überlege fünf und nimm den stärksten). "
             "Letzter Satz: eine Frage an die Zuschauer. Keine Emojis, keine erfundenen Fakten, "
             "Zahlen und Abkürzungen so, wie eine Sprachausgabe sie richtig liest. "
             f"3 bis 5 Hashtags.{extra}\n\nRECHERCHE:\n{research}",

@@ -7,7 +7,9 @@ topic: überraschende Technik-Fakten
 model: sonnet                # Alias von Claude Code
 claude_bin: claude
 
-voice: voices/de_DE-thorsten-medium.onnx
+voice: voices/de_DE-thorsten-high.onnx
+speaker:             # nur bei thorsten_emotional: 0 amüsiert, 4 neutral, 6 überrascht
+speed: 1.25          # Sprechtempo, 1.0 = normal
 min_seconds: 15
 max_seconds: 60
 script_attempts: 2          # neuer Versuch, wenn die Prüfung durchfällt

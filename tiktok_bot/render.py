@@ -1,4 +1,4 @@
-"""9:16-Video: Piper-Stimme, animierter Hintergrund, Untertitel mit Wort-Hervorhebung."""
+"""9:16-Video: schnelle Stimme, harte Schnitte, Zoom, Wackler, aufploppende Untertitel, Soundeffekte."""
 import math
 import subprocess
 import sys
@@ -22,6 +22,8 @@ PALETTES = [
     ((8, 30, 70), (4, 8, 20), (125, 211, 252)),
 ]
 STYLES = ("network", "grid", "bubbles")
+SHOT_SECONDS = 1.3  # so oft wird mindestens geschnitten
+RATE = 22050        # Abtastrate der Soundeffekte
 
 
 def chunks(text: str, size: int = 3) -> list[str]:
@@ -170,7 +172,7 @@ def timeline(segments: list[str], durations: list[float]) -> list[tuple]:
     for i, (segment, seconds) in enumerate(zip(segments, durations)):
         weights = sum(len(w) + 1 for w in segment.split())
         t = start
-        for part in chunks(segment):
+        for part in chunks(segment, 2):
             for n, word in enumerate(part.split()):
                 out.append((t, i, part, n))
                 t += seconds * (len(word) + 1) / weights
@@ -178,24 +180,118 @@ def timeline(segments: list[str], durations: list[float]) -> list[tuple]:
     return out
 
 
-def speak(text: str, voice: Path, out: Path) -> float:
-    subprocess.run([sys.executable, "-m", "piper", "-m", str(voice), "-f", str(out)],
+def trim(path: Path, keep: float = 0.04) -> float:
+    """Stille am Anfang und Ende abschneiden, damit die Sätze direkt aufeinander folgen."""
+    with wave.open(str(path)) as wav:
+        params = wav.getparams()
+        data = np.frombuffer(wav.readframes(params.nframes), np.int16)
+    loud = np.flatnonzero(np.abs(data.astype(np.int32)) > 400)
+    if len(loud):
+        pad = int(keep * params.framerate)
+        data = data[max(loud[0] - pad, 0):loud[-1] + pad]
+        with wave.open(str(path), "wb") as wav:
+            wav.setparams(params)
+            wav.writeframes(data.tobytes())
+    return len(data) / params.framerate
+
+
+def speak(text: str, voice: Path, out: Path, speed: float = 1.25,
+          speaker: int | None = None) -> float:
+    subprocess.run([sys.executable, "-m", "piper", "-m", str(voice), "-f", str(out),
+                    "--length-scale", f"{1 / speed:.3f}", "--sentence-silence", "0.05",
+                    *([] if speaker is None else ["--speaker", str(speaker)])],
                    input=text, text=True, check=True, capture_output=True)
-    with wave.open(str(out)) as wav:
-        return wav.getnframes() / wav.getframerate()
+    return trim(out)
+
+
+def shot_list(durations: list[float], words: list[tuple]) -> list[tuple]:
+    """(Start, Segment-Nr., Einstellung im Segment); Schnitte liegen auf Wortanfängen."""
+    shots = []
+    for start, seg, _, _ in words:
+        if not shots or seg != shots[-1][1]:
+            shots.append((start, seg, 0))
+        elif start - shots[-1][0] >= SHOT_SECONDS:
+            if sum(durations[:seg + 1]) - start > 0.5:  # keine Mini-Einstellung am Satzende
+                shots.append((start, seg, shots[-1][2] + 1))
+    return shots
+
+
+def sound_effects(cuts: list[tuple], total: float, out: Path) -> None:
+    """Selbst erzeugte Effekte: Wusch bei jedem Schnitt, Bass-Schlag bei jedem neuen Satz."""
+    track = np.zeros(int(total * RATE) + RATE, np.float32)
+    rng = np.random.default_rng(0)
+    n = int(0.22 * RATE)
+    noise = np.diff(rng.uniform(-1, 1, n + 1))
+    whoosh = (noise * np.sin(np.linspace(0, np.pi, n)) ** 3 * 0.16).astype(np.float32)
+    x = np.arange(int(0.25 * RATE)) / RATE
+    boom = (np.sin(2 * np.pi * (90 * x - 90 * x ** 2)) * np.exp(-x * 14) * 0.4).astype(np.float32)
+    for start, _, number in cuts:
+        at = int(start * RATE)
+        lead = max(at - n // 2, 0)
+        track[lead:lead + n] += whoosh
+        if number == 0:
+            track[at:at + len(boom)] += boom
+    with wave.open(str(out), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(RATE)
+        wav.writeframes((np.clip(track[:int(total * RATE)], -1, 1) * 32767).astype(np.int16).tobytes())
+
+
+def move(frame: np.ndarray, since: float, shot: int, t: float) -> np.ndarray:
+    """Kamera: Zoom-Schlag beim Schnitt, Weiterfahren, Wackeln, jede Einstellung anders."""
+    punch = max(0.0, 1 - since / 0.25) ** 2
+    base = (1.08, 1.30, 1.16, 1.42)[shot % 4]
+    zoom = base + 0.30 * punch + 0.07 * since * (1 if shot % 2 == 0 else -0.4)
+    shake = 34 * punch + 4
+    angle = (1.8 if shot % 2 else -1.8) * punch + 0.5 * math.sin(t * 5)
+    matrix = cv2.getRotationMatrix2D((W / 2, H / 2), angle, max(zoom, 1.08))
+    matrix[0, 2] += shake * math.sin(t * 47)
+    matrix[1, 2] += shake * math.cos(t * 39)
+    return cv2.warpAffine(frame, matrix, (W, H), flags=cv2.INTER_LINEAR,
+                          borderMode=cv2.BORDER_REFLECT)
+
+
+def glitch(frame: np.ndarray, amount: int) -> None:
+    """Farbkanäle gegeneinander verschieben (kurz beim Satzwechsel)."""
+    if amount > 0:
+        frame[..., 0] = np.roll(frame[..., 0], amount, axis=1)
+        frame[..., 2] = np.roll(frame[..., 2], -amount, axis=1)
+
+
+def speed_lines(frame: np.ndarray, since: float, seed: int, color: tuple) -> None:
+    if since >= 0.2:
+        return
+    rng = np.random.default_rng(seed)
+    for angle in rng.uniform(0, 2 * math.pi, 28):
+        inner = 520 + since * 2500 + rng.uniform(0, 200)
+        points = [(int(W / 2 + math.cos(angle) * r), int(CY + math.sin(angle) * r))
+                  for r in (inner, inner + 420)]
+        cv2.line(frame, points[0], points[1], color, 5, cv2.LINE_AA)
+
+
+def tilt(sprite: np.ndarray, angle: float) -> np.ndarray:
+    h, w = sprite.shape[:2]
+    matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1)
+    return cv2.warpAffine(sprite, matrix, (w, h), flags=cv2.INTER_LINEAR,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
 
 
 def audio_args(music: Path | None) -> list[str]:
-    """Lautheit wie bei Social Media üblich; Musik (falls vorhanden) leise darunter."""
-    if not music:
-        return ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
-    return ["-stream_loop", "-1", "-i", str(music), "-filter_complex",
-            "[2:a]volume=0.12[m];[1:a][m]amix=inputs=2:duration=first:normalize=0,"
-            "loudnorm=I=-14:TP=-1.5:LRA=11[a]", "-map", "0:v", "-map", "[a]"]
+    """Stimme (1) + Effekte (2) + Musik (3, falls vorhanden), auf Social-Media-Lautheit."""
+    inputs, mix, count = [], "[1:a][2:a]", 2
+    if music:
+        inputs = ["-stream_loop", "-1", "-i", str(music)]
+        mix, count = "[3:a]volume=0.12[m];[1:a][2:a][m]", 3
+    return [*inputs, "-filter_complex",
+            f"{mix}amix=inputs={count}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]",
+            "-map", "0:v", "-map", "[a]"]
 
 
 def render(segments: list[str], voice: Path, out: Path, variant: int = 0,
-           backgrounds: list | None = None, music: Path | None = None) -> None:
+           backgrounds: list | None = None, music: Path | None = None,
+           speed: float = 1.25, speaker: int | None = None) -> None:
+    """backgrounds: je Satz eine Datei, eine Liste von Dateien (wird durchgeschnitten) oder None."""
     if not voice.exists():
         raise FileNotFoundError(f"Stimme fehlt: {voice} (siehe README)")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -205,46 +301,61 @@ def render(segments: list[str], voice: Path, out: Path, variant: int = 0,
         tmp = Path(tmp_name)
         durations = []
         for i, segment in enumerate(segments):
-            durations.append(speak(segment, voice, tmp / f"a{i}.wav"))
+            durations.append(speak(segment, voice, tmp / f"a{i}.wav", speed, speaker))
         (tmp / "audio.txt").write_text(
             "\n".join(f"file '{tmp / f'a{i}.wav'}'" for i in range(len(segments))))
         total = sum(durations)
         words = timeline(segments, durations)
         background = Background(palette, variant)
-        videos = {p: VideoBackground(p) for p in set(backgrounds or []) if p}
+        sources = [item if isinstance(item, list) else [item] if item else []
+                   for item in (backgrounds or [None] * len(segments))]
+        videos = {p: VideoBackground(p) for items in sources for p in items}
+        shots = shot_list(durations, words)
+        sound_effects(shots, total, tmp / "fx.wav")
 
         encoder = subprocess.Popen(
             ["ffmpeg", "-y", "-loglevel", "error",
              "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
              "-f", "concat", "-safe", "0", "-i", str(tmp / "audio.txt"),
+             "-i", str(tmp / "fx.wav"),
              *audio_args(music),
              "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
              "-c:a", "aac", "-ar", "44100", "-b:a", "128k", "-shortest",
              "-movflags", "+faststart", str(out)],
             stdin=subprocess.PIPE,
         )
-        index, chunk_start, segment_start, previous = 0, 0.0, 0.0, (None, None)
+        index, shot, chunk_start, previous = 0, 0, 0.0, None
         for number in range(math.ceil(total * FPS)):
             t = number / FPS
             while index + 1 < len(words) and words[index + 1][0] <= t:
                 index += 1
+            while shot + 1 < len(shots) and shots[shot + 1][0] <= t:
+                shot += 1
             start, seg, part, active = words[index]
-            if seg != previous[0]:
-                segment_start = start
             if (seg, part) != previous:
                 chunk_start, previous = start, (seg, part)
 
-            # Jeder Satz bekommt einen anderen Hintergrund
-            since = t - segment_start
-            source = backgrounds[seg] if backgrounds else None
-            if source:
-                frame = videos[source].draw(t)
+            cut, _, in_segment = shots[shot]
+            since = t - cut
+            items = sources[seg]
+            if items:
+                frame = videos[items[in_segment % len(items)]].draw(t)
             else:
-                frame = background.draw(STYLES[(variant + seg) % len(STYLES)], t)
-            if seg and since < 0.2:  # kurzer Blitz beim Szenenwechsel
-                frame = cv2.addWeighted(frame, 1.0, np.full_like(frame, accent), 0.35 * (1 - since / 0.2), 0)
-            scale = 0.6 + 0.4 * ease_back((t - chunk_start) / 0.22)
-            paste(frame, caption(part, active, 116 if seg == 0 else 100, accent), scale, CY)
+                frame = background.draw(STYLES[(variant + shot) % len(STYLES)], t * 3)
+            frame = move(frame, since, shot, t)
+            speed_lines(frame, since, shot, accent)
+            if seg and in_segment == 0 and since < 0.15:  # Blitz beim neuen Satz
+                frame = cv2.addWeighted(frame, 1.0, np.full_like(frame, accent), 0.5 * (1 - since / 0.15), 0)
+
+            # Wortgruppe knallt rein, jedes neue Wort stößt noch einmal an
+            age = t - chunk_start
+            scale = 0.45 + 0.55 * ease_back(age / 0.14)
+            scale *= 1 + 0.10 * max(0.0, 1 - (t - start) / 0.12)
+            lean = (4 if index % 2 else -4) * max(0.35, 1 - age / 0.3)
+            sprite = caption(part, active, 150 if seg == 0 else 132, accent)
+            paste(frame, tilt(sprite, lean), scale, CY)
+            if in_segment == 0:
+                glitch(frame, int(28 * max(0.0, 1 - since / 0.18)))
             cv2.rectangle(frame, (0, 0), (max(1, int(W * t / total)), 14), accent, -1)
             try:
                 encoder.stdin.write(frame.tobytes())
