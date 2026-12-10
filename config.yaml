@@ -4,7 +4,8 @@ mode: review
 
 language: Deutsch
 topic: überraschende Technik-Fakten
-model: claude-sonnet-5-5
+model: sonnet                # Alias von Claude Code
+claude_bin: claude
 
 voice: voices/de_DE-thorsten-medium.onnx
 min_seconds: 15

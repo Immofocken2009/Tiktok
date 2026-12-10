@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from tiktok_bot import db, formats, pipeline, render, uploadpost
+from tiktok_bot import db, formats, llm, pipeline, render, uploadpost
 
 SCRIPT = {"title": "T", "caption": "Text", "hashtags": ["#a", "b c"],
           "segments": ["Eins zwei drei."], "sources": ["https://example.com"]}
@@ -35,8 +35,8 @@ def test_caption():
 
 
 def test_chunks_have_no_lonely_word():
-    assert render.chunks("a b c d e") == ["a b c d e"]
-    assert render.chunks("a b c d e f") == ["a b c d", "e f"]
+    assert render.chunks("a b c d") == ["a b c d"]
+    assert render.chunks("a b c d e") == ["a b c", "d e"]
 
 
 class FakeClaude:
@@ -93,3 +93,27 @@ def test_broken_upload_is_not_sent_twice(con, tmp_path, monkeypatch):
     assert db.get(con, vid)["status"] == "uploading"
     with pytest.raises(SystemExit):
         pipeline.publish(cfg(tmp_path), con, vid)
+
+
+def fake_claude_binary(tmp_path, reply):
+    script = tmp_path / "claude"
+    script.write_text(
+        "#!/usr/bin/env python3\nimport json, os, sys\nsys.stdin.read()\n"
+        f"r = {reply!r}\n"
+        "r['result'] = r.get('result') or ('KEY' if os.environ.get('ANTHROPIC_API_KEY') else 'abo')\n"
+        "print(json.dumps(r))\n"
+    )
+    script.chmod(0o755)
+    return str(script)
+
+
+def test_claude_uses_subscription_not_api_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    binary = fake_claude_binary(tmp_path, {"is_error": False})
+    assert llm.Claude("sonnet", binary)._ask("hi") == "abo"
+
+
+def test_claude_errors_are_raised(tmp_path):
+    binary = fake_claude_binary(tmp_path, {"is_error": True, "result": "usage limit reached"})
+    with pytest.raises(RuntimeError, match="usage limit"):
+        llm.Claude("sonnet", binary)._ask("hi")

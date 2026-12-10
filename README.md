@@ -6,7 +6,7 @@ Websuche) → Skript → zweite Claude-Prüfung → Video rendern (Piper + ffmpe
 ## Installation (Debian/Ubuntu, z. B. LXC)
 
 ```bash
-sudo apt install -y git ffmpeg python3-venv fonts-dejavu-core
+sudo apt install -y git curl ffmpeg python3-venv fonts-dejavu-core
 sudo useradd --system --create-home --shell /usr/sbin/nologin tiktok
 sudo git clone https://github.com/Immofocken2009/Tiktok.git /opt/tiktok
 sudo chown -R tiktok: /opt/tiktok
@@ -18,15 +18,25 @@ sudo -u tiktok cp .env.example .env && sudo chmod 600 .env
 sudo -u tiktok .venv/bin/python -m tiktok_bot demo   # Testvideo: data/demo.mp4
 ```
 
+Claude Code für den Benutzer `tiktok` installieren und mit dem Abo anmelden:
+
+```bash
+sudo -u tiktok -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
+sudo -u tiktok -H /home/tiktok/.local/bin/claude setup-token
+```
+
+Der zweite Befehl zeigt eine URL zum Anmelden und danach den Token.
+
 Dann `.env` ausfüllen:
 
-1. **Claude API-Key** von console.anthropic.com (Web-Suche muss dort erlaubt sein).
+1. **CLAUDE_CODE_OAUTH_TOKEN:** der Token aus `claude setup-token`. Kein API-Key nötig.
 2. **Upload-Post:** Konto anlegen, Profil erstellen, TikTok verbinden, Key und Profilname eintragen.
 3. Optional ein **Discord-Webhook** für Meldungen.
 
 ## Benutzen
 
-Befehle in `/opt/tiktok`, jeweils mit `sudo -u tiktok .venv/bin/python -m tiktok_bot …`
+Befehle in `/opt/tiktok`, jeweils mit
+`sudo -u tiktok -H env PATH=/home/tiktok/.local/bin:$PATH .venv/bin/python -m tiktok_bot …`
 
 | Befehl | Wirkung |
 | --- | --- |
@@ -55,5 +65,6 @@ auf `mode: auto` stellen.
 - Die automatische Prüfung kann Fehler übersehen. Verantwortlich bleibt der Account-Inhaber.
 - Videos werden als KI-generiert gekennzeichnet (`is_aigc`).
 - Das Format-Lernen braucht pro Format mindestens zwei Videos, die älter als zwei Tage sind.
-- Jeder Lauf kostet API-Guthaben (mehrere Claude-Aufrufe plus Websuchen). Ausgabenlimit setzen.
+- Die Läufe verbrauchen die Nutzungslimits deines Claude-Abos, zusammen mit deinem Chatten.
+- Der Token läuft nach einem Jahr ab.
 - Ein abgebrochener Upload wird nie automatisch wiederholt, damit nichts doppelt erscheint.

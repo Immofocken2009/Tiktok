@@ -7,5 +7,6 @@ After=network-online.target
 Type=oneshot
 User=tiktok
 WorkingDirectory=/opt/tiktok
+Environment=PATH=/home/tiktok/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/opt/tiktok/.venv/bin/python -m tiktok_bot run
 TimeoutStartSec=45min

@@ -79,7 +79,7 @@ def run(cfg: dict, con, claude: Claude | None = None, force: bool = False) -> No
     if db.done_today(con) and not force:
         log.info("Für heute gibt es schon ein Video.")
         return
-    claude = claude or Claude(cfg["model"])
+    claude = claude or Claude(cfg["model"], cfg.get("claude_bin", "claude"))
     name = formats.choose(con, list(cfg["formats"]), cfg["explore_share"])
     fmt = f"{name}: {cfg['formats'][name]}"
     research = claude.research(cfg["topic"], cfg["language"], fmt, db.recent_titles(con))

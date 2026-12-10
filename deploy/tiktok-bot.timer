@@ -3,6 +3,8 @@ Description=TikTok-Bot jeden Tag starten
 
 [Timer]
 OnCalendar=*-*-* 16:00:00
+# Zweiter Versuch, falls das Abo-Limit erreicht war; sonst passiert nichts
+OnCalendar=*-*-* 22:00:00
 RandomizedDelaySec=20min
 Persistent=true
 

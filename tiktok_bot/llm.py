@@ -1,9 +1,11 @@
-"""Alle Claude-Aufrufe. Recherche (mit Websuche) und JSON-Ausgabe sind getrennt."""
+"""Alle Claude-Aufrufe laufen über Claude Code (`claude -p`) mit dem Claude-Abo.
+
+Anmeldung: `claude setup-token`, Token als CLAUDE_CODE_OAUTH_TOKEN in .env.
+"""
 import json
-
-import anthropic
-
-SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
+import os
+import subprocess
+import tempfile
 
 SCRIPT_SCHEMA = {
     "type": "object",
@@ -34,27 +36,37 @@ REVIEW_SCHEMA = {
 
 
 class Claude:
-    def __init__(self, model: str):
-        self.client = anthropic.Anthropic(max_retries=4)
+    def __init__(self, model: str, binary: str = "claude"):
         self.model = model
+        self.binary = binary
 
-    def _ask(self, prompt: str, *, search: bool = False, schema: dict | None = None) -> str:
-        messages = [{"role": "user", "content": prompt}]
-        kwargs = {}
+    def _ask(self, prompt: str, *, search: bool = False, schema: dict | None = None):
+        tools = "WebSearch" if search else ""
+        command = [self.binary, "-p", "--model", self.model, "--output-format", "json",
+                   "--tools", tools, "--strict-mcp-config", "--safe-mode",
+                   "--no-session-persistence"]
         if search:
-            kwargs["tools"] = [SEARCH_TOOL]
+            command += ["--allowedTools", tools]
         if schema:
-            kwargs["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
-        for _ in range(5):
-            response = self.client.messages.create(
-                model=self.model, max_tokens=16000, messages=messages, **kwargs
-            )
-            if response.stop_reason != "pause_turn":
-                break
-            messages.append({"role": "assistant", "content": response.content})
-        if response.stop_reason != "end_turn":
-            raise RuntimeError(f"Claude hat nicht fertig geantwortet: {response.stop_reason}")
-        return "".join(b.text for b in response.content if b.type == "text")
+            command += ["--json-schema", json.dumps(schema)]
+        # Ohne API-Key, damit nie versehentlich nach Verbrauch abgerechnet wird
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+        # Leerer Ordner: keine Projektdateien oder Hooks im Kontext
+        with tempfile.TemporaryDirectory() as empty:
+            done = subprocess.run(command, input=prompt, capture_output=True, text=True,
+                                  cwd=empty, env=env, timeout=900)
+        try:
+            reply = json.loads(done.stdout)
+        except json.JSONDecodeError:
+            raise RuntimeError(f"claude fehlgeschlagen: {(done.stderr or done.stdout)[-400:]}")
+        if done.returncode or reply.get("is_error"):
+            raise RuntimeError(f"claude: {str(reply.get('result') or reply.get('subtype'))[:400]}")
+        if not schema:
+            return reply["result"]
+        if "structured_output" not in reply:
+            raise RuntimeError("claude hat keine gültige strukturierte Antwort geliefert")
+        return reply["structured_output"]
 
     def research(self, topic: str, language: str, fmt: str, avoid: list[str]) -> str:
         return self._ask(
@@ -69,25 +81,21 @@ class Claude:
 
     def script(self, research: str, language: str, fmt: str, feedback: list[str]) -> dict:
         extra = f"\nDer letzte Entwurf fiel durch. Behebe: {feedback}" if feedback else ""
-        return json.loads(self._ask(
+        return self._ask(
             f"Schreibe aus dieser Recherche ein TikTok-Skript auf {language}, Format: {fmt}\n"
             "55 bis 85 Wörter insgesamt (etwa 20 bis 40 Sekunden). Erster Satz: Hook. "
             "Letzter Satz: eine Frage an die Zuschauer. Keine Emojis, keine erfundenen Fakten, "
             "Zahlen und Abkürzungen so, wie eine Sprachausgabe sie richtig liest. "
             f"3 bis 5 Hashtags.{extra}\n\nRECHERCHE:\n{research}",
             schema=SCRIPT_SCHEMA,
-        ))
+        )
 
     def review(self, script: dict) -> dict:
         text = json.dumps(script, ensure_ascii=False, indent=2)
-        report = self._ask(
+        return self._ask(
             "Du prüfst ein TikTok-Skript vor der Veröffentlichung. Prüfe jede Tatsache selbst per "
             "Websuche. Melde auch: Irreführung, Urheber- oder Markenprobleme, reale Privatpersonen, "
-            "Gefährliches zum Nachmachen, unbezeichnete Werbung, Verstöße gegen TikTok-Regeln.\n\n" + text,
-            search=True,
+            "Gefährliches zum Nachmachen, unbezeichnete Werbung, Verstöße gegen TikTok-Regeln. "
+            "ok ist nur dann true, wenn nichts falsch, unbelegt oder riskant ist.\n\n" + text,
+            search=True, schema=REVIEW_SCHEMA,
         )
-        return json.loads(self._ask(
-            "Fasse diesen Prüfbericht zusammen. ok ist nur dann true, wenn nichts falsch, "
-            f"unbelegt oder riskant ist.\n\n{report}",
-            schema=REVIEW_SCHEMA,
-        ))
