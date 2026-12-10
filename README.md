@@ -60,6 +60,7 @@ Pro Satz nimmt der Bot die erste Quelle aus `visuals`, die etwas Passendes hat:
 
 1. **Eigene Clips** in `assets/clips/`. Der Dateiname sind englische Stichwörter, z. B. `server-rack.mp4`.
 2. **Pexels-Stockvideos**, wenn `PEXELS_API_KEY` gesetzt ist. Die Urheber werden in der Beschreibung genannt.
+   Dazu **Pixabay** (`PIXABAY_API_KEY`) und für Weltraumthemen das **NASA-Archiv** (ohne Key).
 3. **Blender-Szenen** (tunnel, cubes, network, waves in vier Farben).
 4. Sonst der animierte 2D-Hintergrund.
 

@@ -157,3 +157,39 @@ def test_shots_are_irregular_and_on_words():
     assert len(lengths) >= 3
     assert all(a[3] != b[3] for a, b in zip(shots, shots[1:]))
     assert [s[1] for s in shots if s[2] == 0] == [0, 1]
+
+
+def test_pixabay_caches_and_hides_key(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("PIXABAY_API_KEY", "testkey123")
+    calls = []
+
+    class Reply:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def raise_for_status(self): pass
+        def iter_content(self, n): return [b"x"]
+        def json(self):
+            return {"hits": [{"id": 5, "user": "Ada", "videos": {"large": {"url": "u", "height": 1920}}}]}
+
+    def get(url, **kw):
+        calls.append(url)
+        return Reply()
+
+    monkeypatch.setattr(backgrounds.requests, "get", get)
+    config = {"data_dir": tmp_path}
+    for _ in range(2):
+        path, author = backgrounds.pixabay("phone", config, random.Random(1))
+    assert author == "Ada (Pixabay)" and path.read_bytes() == b"x"
+    assert calls.count("https://pixabay.com/api/videos/") == 1
+
+    def broken(url, **kw):
+        raise backgrounds.requests.ConnectionError("url?key=testkey123")
+
+    monkeypatch.setattr(backgrounds.requests, "get", broken)
+    assert backgrounds.pixabay("other", config, random.Random(1)) is None
+    assert "testkey123" not in caplog.text
+
+
+def test_nasa_only_for_space_topics(tmp_path, monkeypatch):
+    monkeypatch.setattr(backgrounds.requests, "get", lambda *a, **k: pytest.fail("kein Aufruf erwartet"))
+    assert backgrounds.nasa("smartphone chip", {"data_dir": tmp_path}, random.Random(1)) is None

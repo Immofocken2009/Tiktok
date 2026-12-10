@@ -13,7 +13,7 @@ log = logging.getLogger("tiktok_bot")
 
 def caption_of(script: dict) -> str:
     tags = " ".join("#" + t.lstrip("#").replace(" ", "") for t in script["hashtags"][:5])
-    credit = f" Videos: {', '.join(script['credits'])} / Pexels" if script.get("credits") else ""
+    credit = f" Videos: {', '.join(script['credits'])}" if script.get("credits") else ""
     return f"{script['caption']}{credit} {tags}".strip()
 
 
